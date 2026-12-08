@@ -10,6 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 enum class ThreatSource { CALL, SMS }
+enum class ThreatFeedback { NONE, MARKED_SAFE, REPORT_OPENED }
 
 /** One flagged call or message, as shown in the live feed. */
 data class ThreatEvent(
@@ -21,7 +22,8 @@ data class ThreatEvent(
     val reason: String,
     val level: RiskLevel,
     val timestamp: Long,
-    val simulated: Boolean
+    val simulated: Boolean,
+    val feedback: ThreatFeedback = ThreatFeedback.NONE
 )
 
 /**
@@ -75,7 +77,10 @@ object ThreatStore {
                         reason = o.getString("reason"),
                         level = RiskLevel.valueOf(o.getString("level")),
                         timestamp = o.getLong("time"),
-                        simulated = o.optBoolean("simulated", false)
+                        simulated = o.optBoolean("simulated", false),
+                        feedback = runCatching {
+                            ThreatFeedback.valueOf(o.optString("feedback", ThreatFeedback.NONE.name))
+                        }.getOrDefault(ThreatFeedback.NONE)
                     )
                 )
             }
@@ -134,6 +139,16 @@ object ThreatStore {
         persist(context)
     }
 
+    /** Save the user's local review label for one event without changing future detection scores. */
+    @Synchronized
+    fun setFeedback(context: Context, eventId: Long, feedback: ThreatFeedback) {
+        load(context)
+        _events.value = _events.value.map { event ->
+            if (event.id == eventId) event.copy(feedback = feedback) else event
+        }
+        persist(context)
+    }
+
     private fun persist(context: Context) {
         val array = JSONArray()
         for (e in _events.value) {
@@ -148,6 +163,7 @@ object ThreatStore {
                     put("level", e.level.name)
                     put("time", e.timestamp)
                     put("simulated", e.simulated)
+                    put("feedback", e.feedback.name)
                 }
             )
         }

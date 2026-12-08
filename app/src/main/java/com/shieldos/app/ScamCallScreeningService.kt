@@ -16,6 +16,9 @@ import android.util.Log
 class ScamCallScreeningService : CallScreeningService() {
 
     override fun onScreenCall(callDetails: Call.Details) {
+        // Reply before optional local contact lookup or UI work so the phone can ring promptly.
+        respondToCall(callDetails, CallResponse.Builder().build())
+
         try {
             val incoming = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
                 callDetails.callDirection == Call.Details.DIRECTION_INCOMING
@@ -27,13 +30,29 @@ class ScamCallScreeningService : CallScreeningService() {
                 val spoofed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                     callDetails.callerNumberVerificationStatus == Connection.VERIFICATION_STATUS_FAILED
 
-                ThreatPipeline.handleCall(applicationContext, number, hidden, spoofed)
+                val savedContact = if (FeaturePreferences.isContactScoringEnabled(applicationContext)) {
+                    ContactLookup.isSavedContact(applicationContext, number)
+                } else {
+                    null
+                }
+                val event = ThreatPipeline.handleCall(
+                    applicationContext,
+                    number,
+                    hidden,
+                    spoofed,
+                    savedContact = savedContact
+                )
+                if (
+                    event?.level == RiskLevel.DANGEROUS &&
+                    FeaturePreferences.isFullScreenCallWarningEnabled(applicationContext)
+                ) {
+                    runCatching {
+                        CallWarningActivity.show(applicationContext, event.origin, event.riskScore, event.reason)
+                    }.onFailure { Log.w("ShieldOS", "Could not show full-screen call warning", it) }
+                }
             }
         } catch (t: Throwable) {
             Log.e("ShieldOS", "Call screening failed", t)
         }
-
-        // An empty response means: allow the call, ring normally, keep it in the call log.
-        respondToCall(callDetails, CallResponse.Builder().build())
     }
 }

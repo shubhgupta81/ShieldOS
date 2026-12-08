@@ -56,6 +56,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -113,6 +114,7 @@ class MainActivity : ComponentActivity() {
         )
         ThreatStore.load(applicationContext)
         AlertNotificationHelper.ensureChannel(applicationContext)
+        WeeklyTipScheduler.restore(applicationContext)
 
         setContent {
             ShieldOSTheme {
@@ -203,6 +205,37 @@ private fun ShieldOSApp(resumeTick: Int) {
         ActivityResultContracts.StartActivityForResult()
     ) { localTick++ }
 
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        FeaturePreferences.setContactScoringEnabled(context, granted)
+        localTick++
+        if (!granted) {
+            Toast.makeText(context, "Contact-aware scoring stays off without permission.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    val tipsNotificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) FeaturePreferences.setWeeklyTipsEnabled(context, true)
+        localTick++
+    }
+
+    val contactsPermissionGranted = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.READ_CONTACTS
+    ) == PackageManager.PERMISSION_GRANTED
+    val contactScoringEnabled = remember(resumeTick, localTick) {
+        FeaturePreferences.isContactScoringEnabled(context)
+    }
+    val weeklyTipsEnabled = remember(resumeTick, localTick) {
+        FeaturePreferences.areWeeklyTipsEnabled(context)
+    }
+    val fullScreenCallWarningEnabled = remember(resumeTick, localTick) {
+        FeaturePreferences.isFullScreenCallWarningEnabled(context)
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
@@ -244,6 +277,22 @@ private fun ShieldOSApp(resumeTick: Int) {
         }
     }
 
+    fun openCybercrimePortal(): Boolean {
+        return runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://cybercrime.gov.in/")))
+        }.onFailure {
+            Toast.makeText(context, "Could not open the reporting portal.", Toast.LENGTH_LONG).show()
+        }.isSuccess
+    }
+
+    fun openCybercrimeDialer() {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:1930")))
+        }.onFailure {
+            Toast.makeText(context, "Could not open the phone dialer.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = Palette.Black,
@@ -265,6 +314,48 @@ private fun ShieldOSApp(resumeTick: Int) {
                     protection = protection,
                     onGrant = { requestEverything() },
                     onOpenSettings = { openAppInfo() }
+                )
+            }
+
+            item(key = "optional-features") {
+                FeatureSettingsCard(
+                    contactScoringEnabled = contactScoringEnabled && contactsPermissionGranted,
+                    contactsPermissionGranted = contactsPermissionGranted,
+                    weeklyTipsEnabled = weeklyTipsEnabled,
+                    fullScreenCallWarningEnabled = fullScreenCallWarningEnabled,
+                    onContactScoringChange = { enabled ->
+                        if (!enabled) {
+                            FeaturePreferences.setContactScoringEnabled(context, false)
+                            localTick++
+                        } else if (contactsPermissionGranted) {
+                            FeaturePreferences.setContactScoringEnabled(context, true)
+                            localTick++
+                        } else {
+                            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                        }
+                    },
+                    onWeeklyTipsChange = { enabled ->
+                        if (!enabled) {
+                            FeaturePreferences.setWeeklyTipsEnabled(context, false)
+                            localTick++
+                        } else if (
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                            PackageManager.PERMISSION_GRANTED
+                        ) {
+                            tipsNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                            Toast.makeText(context, "Turn on ShieldOS notifications to receive weekly tips.", Toast.LENGTH_LONG).show()
+                            openAppInfo()
+                        } else {
+                            FeaturePreferences.setWeeklyTipsEnabled(context, true)
+                            localTick++
+                        }
+                    },
+                    onFullScreenWarningChange = { enabled ->
+                        FeaturePreferences.setFullScreenCallWarningEnabled(context, enabled)
+                        localTick++
+                    }
                 )
             }
 
@@ -292,12 +383,30 @@ private fun ShieldOSApp(resumeTick: Int) {
             if (events.isEmpty()) {
                 item(key = "feed-empty") { EmptyFeed() }
             } else {
-                items(events, key = { it.id }) { event -> ThreatRow(event) }
+                items(events, key = { it.id }) { event ->
+                    ThreatRow(
+                        event = event,
+                        onMarkSafe = {
+                            val next = if (event.feedback == ThreatFeedback.MARKED_SAFE) {
+                                ThreatFeedback.NONE
+                            } else {
+                                ThreatFeedback.MARKED_SAFE
+                            }
+                            ThreatStore.setFeedback(context, event.id, next)
+                        },
+                        onCall1930 = { openCybercrimeDialer() },
+                        onReportOnline = {
+                            if (openCybercrimePortal()) {
+                                ThreatStore.setFeedback(context, event.id, ThreatFeedback.REPORT_OPENED)
+                            }
+                        }
+                    )
+                }
             }
 
             item(key = "footer") {
                 Text(
-                    "Everything runs on your phone. Nothing is uploaded.",
+                    "Scanning stays on this phone. ShieldOS does not upload message text.",
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 8.dp),
@@ -499,7 +608,7 @@ private fun PermissionCard(protection: Protection, onGrant: () -> Unit, onOpenSe
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            "ShieldOS needs these to see your calls and texts. Nothing ever leaves your phone.",
+            "ShieldOS scans on this phone. Help buttons open your dialer or browser; they do not submit anything.",
             fontSize = 14.sp,
             color = Palette.Secondary
         )
@@ -513,216 +622,17 @@ private fun PermissionCard(protection: Protection, onGrant: () -> Unit, onOpenSe
             "Show instant scam warning banners",
             protection.notifications
         )
-        PermissionRow(
-            Icons.Filled.Lock,
-            "Call screening",
-            if (protection.screeningSupported) "Let ShieldOS screen incoming calls" else "Needs Android 10 or newer",
-            protection.screening,
-            available = protection.screeningSupported
-        )
-
-        Spacer(Modifier.height(14.dp))
-        if (!protection.allGranted) {
-            ActionButton("Grant All Permissions", Palette.Blue, null, onGrant)
-            TextButton(
-                onClick = onOpenSettings,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            ) {
-                Text(
-                    "Installed from GitHub? Allow restricted settings",
-                    fontSize = 14.sp,
-                    color = Palette.Blue,
-                    textAlign = TextAlign.Center
-                )
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Palette.Green.copy(alpha = 0.14f))
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Filled.CheckCircle, null, Modifier.size(22.dp), tint = Palette.Green)
-                Spacer(Modifier.width(10.dp))
-                Text("All permissions granted", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.Green)
-            }
-        }
-    }
-}
-
-@Composable
-private fun PermissionRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    granted: Boolean,
-    available: Boolean = true
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Palette.Blue.copy(alpha = 0.18f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, null, Modifier.size(20.dp), tint = Palette.Blue)
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, fontSize = 13.sp, color = Palette.Secondary)
-        }
-        Spacer(Modifier.width(8.dp))
-        when {
-            !available -> Text("Unavailable", fontSize = 12.sp, color = Palette.Tertiary)
-            granted -> Icon(Icons.Filled.CheckCircle, null, Modifier.size(26.dp), tint = Palette.Green)
-            else -> Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .border(2.dp, Palette.Tertiary, CircleShape)
-            )
-        }
-    }
-}
-
-@Composable
-private fun SimulatorCard(onCall: () -> Unit, onSms: () -> Unit) {
-    AppleCard {
-        Text("Try it live", fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "Runs the real detection engine and raises a real Android warning banner. Each tap plays a different scam.",
-            fontSize = 14.sp,
-            color = Palette.Secondary
-        )
-        Spacer(Modifier.height(16.dp))
-        ActionButton("Simulate Incoming Scam Call", Palette.Red, Icons.Filled.Phone, onCall)
-        Spacer(Modifier.height(10.dp))
-        ActionButton("Simulate Phishing SMS", Palette.Blue, Icons.Filled.Email, onSms)
-    }
-}
-
-@Composable
-private fun FeedHeader(count: Int, onClear: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text("Recent threats", fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp)
-            Text(
-                if (count == 0) "Nothing flagged yet" else "$count flagged",
-                fontSize = 13.sp,
-                color = Palette.Secondary
-            )
-        }
-        if (count > 0) {
-            TextButton(onClick = onClear) {
-                Text("Clear", fontSize = 15.sp, color = Palette.Blue)
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptyFeed() {
-    AppleCard {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_shield),
-                contentDescription = null,
-                tint = Palette.Green,
-                modifier = Modifier.size(40.dp)
-            )
-            Spacer(Modifier.height(10.dp))
-            Text("All clear", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Flagged calls and texts show up here the moment they arrive. Tap a demo button above to see one.",
-                fontSize = 14.sp,
-                color = Palette.Secondary,
-                textAlign = TextAlign.Center
-            )
-        }
-    }
-}
-
-@Composable
-private fun ThreatRow(event: ThreatEvent) {
-    val tint = if (event.level == RiskLevel.DANGEROUS) Palette.Red else Palette.Orange
-
-    AppleCard(corner = 20, padding = 16) {
-        Row(verticalAlignment = Alignment.Top) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(tint.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    if (event.source == ThreatSource.CALL) Icons.Filled.Phone else Icons.Filled.Email,
-                    null,
-                    Modifier.size(22.dp),
-                    tint = tint
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        event.origin,
-                        modifier = Modifier.weight(1f),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+        Perm…2930 tokens truncated… are still scanned.",
+                        fontSize = 12.sp,
+                        color = Palette.Secondary
                     )
-                    Spacer(Modifier.width(8.dp))
-                    RiskBadge(event.riskScore, event.level)
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    event.preview,
-                    fontSize = 14.sp,
-                    color = Palette.Secondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(10.dp))
-                RiskBar(event.riskScore, tint)
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.Top) {
-                    Icon(
-                        Icons.Filled.Warning,
-                        null,
-                        Modifier
-                            .padding(top = 1.dp)
-                            .size(14.dp),
-                        tint = tint
+                    ThreatFeedback.REPORT_OPENED -> Text(
+                        "Portal opened. ShieldOS does not send a report for you.",
+                        fontSize = 12.sp,
+                        color = Palette.Secondary
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Text(event.reason, fontSize = 13.sp, color = tint, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    ThreatFeedback.NONE -> Unit
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    if (event.simulated) "${timeLabel(event.timestamp)}, demo" else timeLabel(event.timestamp),
-                    fontSize = 12.sp,
-                    color = Palette.Tertiary
-                )
             }
         }
     }

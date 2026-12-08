@@ -25,9 +25,10 @@ object ThreatPipeline {
         number: String?,
         hiddenId: Boolean,
         verificationFailed: Boolean,
+        savedContact: Boolean? = null,
         simulated: Boolean = false
     ): ThreatEvent? {
-        val analysis = ScamDetectorEngine.analyzeCall(number, hiddenId, verificationFailed)
+        val analysis = ScamDetectorEngine.analyzeCall(number, hiddenId, verificationFailed, savedContact)
         val origin = if (hiddenId || number.isNullOrBlank()) "Hidden number" else number.trim()
         return conclude(context, ThreatSource.CALL, origin, "Incoming call from $origin", analysis, simulated)
     }
@@ -80,6 +81,20 @@ object DemoScenarios {
         Sms(
             "+91 63000 11223",
             "Work from home! Earn Rs 5000 daily by liking YouTube videos. Join our Telegram group: t.me/earnnow99"
+        ),
+        Sms(
+            "+91 98765 43210",
+            "Aapka KYC aaj raat expire ho jayega. Account band hone se bachane ke liye OTP bataye: " +
+                "https://hdfcbank-secure.kyc-update.xyz/verify"
+        ),
+        Sms(
+            "VK-CHALLAN",
+            "E-Challan unpaid hai. Aaj traffic fine pay karein warna FASTag block ho jayega. " +
+                "https://echallan-parivahan.xyz/pay"
+        ),
+        Sms(
+            "+91 91234 56789",
+            "OLX buyer says scan this QR to receive payment. Enter your UPI PIN to get the refund now."
         )
     )
 

@@ -1,5 +1,8 @@
 package com.shieldos.app
 
+import android.net.Uri
+import java.net.IDN
+
 /** Traffic-light level derived from a 0-100 risk score. */
 enum class RiskLevel(val label: String) {
     SAFE("Safe"),
@@ -54,6 +57,30 @@ object ScamDetectorEngine {
     private const val BANK_ALT =
         "sbi|hdfc|icici|axis|kotak|pnb|bob|idfc|yesbank|paytm|phonepe|gpay|npci|rbi|upi|epfo|uidai|irctc|netbank|kyc|bank"
 
+    private data class BrandHost(
+        val label: String,
+        val markers: Set<String>,
+        val officialDomains: Set<String>
+    )
+
+    /** Small offline allowlist for major brands; keep this list conservative and review it periodically. */
+    private val BRAND_HOSTS = listOf(
+        BrandHost("SBI", setOf("sbi", "onlinesbi"), setOf("sbi.bank.in", "sbi.co.in", "onlinesbi.sbi")),
+        BrandHost("HDFC Bank", setOf("hdfc", "hdfcbank"), setOf("hdfcbank.com")),
+        BrandHost("ICICI Bank", setOf("icici", "icicibank"), setOf("icici.bank.in", "icicibank.com")),
+        BrandHost("Axis Bank", setOf("axis", "axisbank"), setOf("axisbank.com")),
+        BrandHost("Kotak", setOf("kotak"), setOf("kotak.com")),
+        BrandHost("Paytm", setOf("paytm"), setOf("paytm.com")),
+        BrandHost("PhonePe", setOf("phonepe"), setOf("phonepe.com")),
+        BrandHost("UIDAI", setOf("uidai", "myaadhaar"), setOf("uidai.gov.in", "myaadhaar.uidai.gov.in")),
+        BrandHost("Income Tax Department", setOf("incometax", "incometaxindiaefiling"), setOf("incometax.gov.in")),
+        BrandHost("National Cyber Crime Portal", setOf("cybercrime"), setOf("cybercrime.gov.in"))
+    )
+
+    private val URL_CANDIDATE = Regex(
+        """(?i)(?:https?://|www\.)[^\s<>"']+|(?<![@\w.-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?(?:/[^\s<>"']*)?"""
+    )
+
     private class Rule(val label: String, val weight: Int, pattern: String) {
         val regex: Regex = Regex(pattern, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     }
@@ -61,6 +88,41 @@ object ScamDetectorEngine {
     // ------------------------------------------------------------------ message rules
 
     private val messageRules: List<Rule> = listOf(
+
+        Rule(
+            "KYC or account threat in Hindi or Hinglish", 32,
+            """(?:\b(?:e-?kyc|kyc)\b|केवाईसी).{0,65}?(?:update|updated|expire[sd]?|pending|block(?:ed)?|suspend(?:ed)?|पूरा|अपडेट|समाप्त|बंद|ब्लॉक|करें|करना)|(?:\b(?:account|bank account|wallet|sim)\b|खाता|बैंक खाता|सिम).{0,50}?(?:block(?:ed)?|suspend(?:ed)?|band ho jayega|band ho jaayega|block ho jayega|बंद|ब्लॉक|हो जाएगा|हो जायेगा|बंद हो जाएगा|बंद हो जायेगा)"""
+        ),
+
+        Rule(
+            "Asks for OTP or PIN in Hindi or Hinglish", 38,
+            """(?:\b(?:share|send|tell|give|provide|reveal)\b.{0,25}\b(?:otp|one[- ]time password|upi[- ]?pin|atm pin|cvv)\b|(?:otp|ओटीपी|वन टाइम पासवर्ड|यूपीआई पिन|पिन|सीवीवी).{0,30}?(?:बताएं|बताये|बताओ|भेजें|भेजो|साझा करें|दे दें|batao|bataye|bataiye|bhejo|bata|kisi ko|share|send|बोलें))"""
+        ),
+
+        Rule(
+            "Fake e-challan or FASTag demand", 30,
+            """(?:\be-?challan\b|\btraffic challan\b|\bfastag\b|ई-?चालान|फास्टैग|चालान).{0,70}?(?:unpaid|fine|penalty|blocked|blacklist|refund|pay|जुर्माना|ब्लॉक|भुगतान|रिफंड|जमा करें|बकाया)"""
+        ),
+
+        Rule(
+            "Fake income-tax refund bait", 30,
+            """(?:\bincome tax\b|\btax\b|आयकर|टैक्स).{0,60}?(?:refund|रिफंड|वापसी).{0,60}?(?:link|click|fee|update|verify|claim|लिंक|क्लिक|फीस|अपडेट|वेरिफाइ|क्लेम)|(?:refund|रिफंड).{0,50}?(?:income tax|tax|आयकर|टैक्स).{0,50}?(?:link|click|fee|update|verify|लिंक|क्लिक|फीस|अपडेट)"""
+        ),
+
+        Rule(
+            "Trading or guaranteed-profit bait", 30,
+            """(?:\b(?:guaranteed|sure shot|double your money|daily profit|trading tips|stock tips|telegram tips)\b|गारंटीड मुनाफा|पक्का मुनाफा|पैसा दोगुना).{0,80}?(?:\b(?:profit|returns?|investment|join|telegram|whatsapp|deposit|pay|guaranteed)\b|मुनाफा|रिटर्न|निवेश|जॉइन|टेलीग्राम|व्हाट्सऐप|जमा करें|भुगतान)"""
+        ),
+
+        Rule(
+            "Marketplace buyer or QR payment trick", 35,
+            """(?:\b(?:olx|classified|army officer|buyer)\b|ओएलएक्स|आर्मी अधिकारी).{0,90}?(?:\b(?:qr|scan|collect request|upi pin|advance|receive|payment|refund)\b|क्यूआर|स्कैन|यूपीआई पिन|एडवांस|पैसे पाने|भुगतान पाने)|(?:\b(?:scan|qr|collect request)\b|क्यूआर|स्कैन).{0,70}?(?:\b(?:receive|refund|buyer|payment)\b|पैसे पाने|रिफंड|खरीदार|भुगतान पाने)"""
+        ),
+
+        Rule(
+            "Video-call sextortion or blackmail threat", 45,
+            """(?:\b(?:video call|video chat|private video|recorded video|intimate video|sextortion)\b|वीडियो कॉल|प्राइवेट वीडियो|रिकॉर्डेड वीडियो).{0,100}?(?:\b(?:viral|family|share|publish|pay|money|blackmail|police)\b|वायरल|परिवार|शेयर|पैसे|भुगतान|ब्लैकमेल|पुलिस)|(?:\b(?:pay|send money)\b|पैसे दो|पैसे भेजो).{0,80}?(?:\b(?:video|viral|blackmail)\b|वीडियो|वायरल|ब्लैकमेल)"""
+        ),
 
         Rule(
             "KYC expiry scam", 35,
@@ -166,6 +228,11 @@ object ScamDetectorEngine {
         RegexOption.IGNORE_CASE
     )
 
+    private val SAFE_HINDI_OTP_PHRASES = Regex(
+        """(?:otp|one[- ]time password|ओटीपी|वन टाइम पासवर्ड)[^.!\n]{0,55}?(?:kisi ko mat (?:batao|batana)|kisi ko na (?:batao|batana)|किसी को न बताएं|किसी को न बताये|किसी से साझा न करें|ओटीपी साझा न करें)""",
+        RegexOption.IGNORE_CASE
+    )
+
     /** Phrases that make a keyword harmless ("do not share your OTP"). Removed before scanning. */
     private val SAFE_PHRASES: List<Regex> = listOf(
         Regex(
@@ -209,6 +276,8 @@ object ScamDetectorEngine {
             if (rule.regex.containsMatchIn(text)) hits += rule.label to rule.weight
         }
 
+        hits += linkSignals(clipped)
+
         if (LOOKALIKE_CHARS.containsMatchIn(clipped)) {
             hits += "Look-alike or hidden characters" to 30
         }
@@ -222,13 +291,13 @@ object ScamDetectorEngine {
     }
 
     /**
-     * Scan an incoming call from what Android exposes before the phone rings: the number,
-     * whether caller ID is hidden, and (Android 11+) the carrier's STIR/SHAKEN verdict.
+     * Scan an incoming call from the number, carrier verdict, and optional local contact status.
      */
     fun analyzeCall(
         number: String?,
         hiddenId: Boolean = false,
-        verificationFailed: Boolean = false
+        verificationFailed: Boolean = false,
+        savedContact: Boolean? = null
     ): ScamAnalysis {
         val hits = ArrayList<Pair<String, Int>>()
         val raw = number.orEmpty().trim()
@@ -278,6 +347,13 @@ object ScamDetectorEngine {
             }
         }
 
+        // A saved number is context, not proof of safety: caller ID can be spoofed.
+        when (savedContact) {
+            true -> hits += "Number is saved in your contacts" to 0
+            false -> hits += "Number is not saved in your contacts" to 12
+            null -> Unit
+        }
+
         return finish(hits, "No spoofing signs in the caller number")
     }
 
@@ -288,7 +364,33 @@ object ScamDetectorEngine {
         for (phrase in SAFE_PHRASES) {
             text = phrase.replace(text, " ")
         }
-        return text
+        return SAFE_HINDI_OTP_PHRASES.replace(text, " ")
+    }
+
+    private fun linkSignals(body: String): List<Pair<String, Int>> {
+        val hits = mutableListOf<Pair<String, Int>>()
+        val checkedHosts = mutableSetOf<String>()
+
+        for (match in URL_CANDIDATE.findAll(body)) {
+            val candidate = match.value.trimEnd('.', ',', ';', '!', '?', ')', ']', '}')
+            val normalizedUrl = if (candidate.contains("://")) candidate else "https://$candidate"
+            val uri = runCatching { Uri.parse(normalizedUrl) }.getOrNull() ?: continue
+            val host = uri.host?.trimEnd('.')?.lowercase().orEmpty()
+            if (host.isBlank() || !checkedHosts.add(host)) continue
+
+            val asciiHost = runCatching { IDN.toASCII(host) }.getOrDefault(host)
+            val brand = BRAND_HOSTS.firstOrNull { entry ->
+                entry.markers.any { marker -> asciiHost.contains(marker) }
+            } ?: continue
+            val trusted = brand.officialDomains.any { official ->
+                asciiHost == official || asciiHost.endsWith(".$official")
+            }
+
+            if (!trusted) hits += "Link host may impersonate ${brand.label}" to 40
+            if (asciiHost.contains("xn--")) hits += "Punycode link needs extra checking" to 18
+        }
+
+        return hits
     }
 
     private fun isPersonalNumber(sender: String): Boolean {
