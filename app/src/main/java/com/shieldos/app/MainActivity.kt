@@ -622,7 +622,306 @@ private fun PermissionCard(protection: Protection, onGrant: () -> Unit, onOpenSe
             "Show instant scam warning banners",
             protection.notifications
         )
-        Perm…2930 tokens truncated… are still scanned.",
+        PermissionRow(
+            Icons.Filled.Lock,
+            "Call screening",
+            if (protection.screeningSupported) "Let ShieldOS screen incoming calls" else "Needs Android 10 or newer",
+            protection.screening,
+            available = protection.screeningSupported
+        )
+
+        Spacer(Modifier.height(14.dp))
+        if (!protection.allGranted) {
+            ActionButton("Grant All Permissions", Palette.Blue, null, onGrant)
+            TextButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            ) {
+                Text(
+                    "Installed from GitHub? Allow restricted settings",
+                    fontSize = 14.sp,
+                    color = Palette.Blue,
+                    textAlign = TextAlign.Center
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Palette.Green.copy(alpha = 0.14f))
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.CheckCircle, null, Modifier.size(22.dp), tint = Palette.Green)
+                Spacer(Modifier.width(10.dp))
+                Text("All permissions granted", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Palette.Green)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeatureSettingsCard(
+    contactScoringEnabled: Boolean,
+    contactsPermissionGranted: Boolean,
+    weeklyTipsEnabled: Boolean,
+    fullScreenCallWarningEnabled: Boolean,
+    onContactScoringChange: (Boolean) -> Unit,
+    onWeeklyTipsChange: (Boolean) -> Unit,
+    onFullScreenWarningChange: (Boolean) -> Unit
+) {
+    AppleCard {
+        Text("Optional features", fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Choose what ShieldOS may do. These options start off until you turn them on.",
+            fontSize = 14.sp,
+            color = Palette.Secondary
+        )
+        Spacer(Modifier.height(8.dp))
+        FeatureToggleRow(
+            title = "Use contact status",
+            subtitle = if (contactsPermissionGranted) {
+                "Checks only the caller number on this phone. A saved number is not guaranteed safe."
+            } else {
+                "Optional. Android asks before ShieldOS checks caller numbers against your contacts."
+            },
+            checked = contactScoringEnabled,
+            onCheckedChange = onContactScoringChange
+        )
+        FeatureToggleRow(
+            title = "Full-screen warning for high-risk calls",
+            subtitle = "Shows only for a high-risk call. It does not answer, reject or block the call.",
+            checked = fullScreenCallWarningEnabled,
+            onCheckedChange = onFullScreenWarningChange
+        )
+        FeatureToggleRow(
+            title = "Weekly safety tip",
+            subtitle = "One short reminder, stored in the app. Android may deliver it later than the exact day or time.",
+            checked = weeklyTipsEnabled,
+            onCheckedChange = onWeeklyTipsChange
+        )
+    }
+}
+
+@Composable
+private fun FeatureToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(3.dp))
+            Text(subtitle, fontSize = 12.sp, color = Palette.Secondary, lineHeight = 16.sp)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun PermissionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    granted: Boolean,
+    available: Boolean = true
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Palette.Blue.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, null, Modifier.size(20.dp), tint = Palette.Blue)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, fontSize = 13.sp, color = Palette.Secondary)
+        }
+        Spacer(Modifier.width(8.dp))
+        when {
+            !available -> Text("Unavailable", fontSize = 12.sp, color = Palette.Tertiary)
+            granted -> Icon(Icons.Filled.CheckCircle, null, Modifier.size(26.dp), tint = Palette.Green)
+            else -> Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .border(2.dp, Palette.Tertiary, CircleShape)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SimulatorCard(onCall: () -> Unit, onSms: () -> Unit) {
+    AppleCard {
+        Text("Try it live", fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Runs the real detection engine and raises a real Android warning banner. Each tap plays a different scam.",
+            fontSize = 14.sp,
+            color = Palette.Secondary
+        )
+        Spacer(Modifier.height(16.dp))
+        ActionButton("Simulate Incoming Scam Call", Palette.Red, Icons.Filled.Phone, onCall)
+        Spacer(Modifier.height(10.dp))
+        ActionButton("Simulate Phishing SMS", Palette.Blue, Icons.Filled.Email, onSms)
+    }
+}
+
+@Composable
+private fun FeedHeader(count: Int, onClear: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text("Recent threats", fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp)
+            Text(
+                if (count == 0) "Nothing flagged yet" else "$count flagged",
+                fontSize = 13.sp,
+                color = Palette.Secondary
+            )
+        }
+        if (count > 0) {
+            TextButton(onClick = onClear) {
+                Text("Clear", fontSize = 15.sp, color = Palette.Blue)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyFeed() {
+    AppleCard {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_shield),
+                contentDescription = null,
+                tint = Palette.Green,
+                modifier = Modifier.size(40.dp)
+            )
+            Spacer(Modifier.height(10.dp))
+            Text("All clear", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Flagged calls and texts show up here the moment they arrive. Tap a demo button above to see one.",
+                fontSize = 14.sp,
+                color = Palette.Secondary,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThreatRow(
+    event: ThreatEvent,
+    onMarkSafe: () -> Unit,
+    onCall1930: () -> Unit,
+    onReportOnline: () -> Unit
+) {
+    val tint = if (event.level == RiskLevel.DANGEROUS) Palette.Red else Palette.Orange
+
+    AppleCard(corner = 20, padding = 16) {
+        Row(verticalAlignment = Alignment.Top) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (event.source == ThreatSource.CALL) Icons.Filled.Phone else Icons.Filled.Email,
+                    null,
+                    Modifier.size(22.dp),
+                    tint = tint
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        event.origin,
+                        modifier = Modifier.weight(1f),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    RiskBadge(event.riskScore, event.level)
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    event.preview,
+                    fontSize = 14.sp,
+                    color = Palette.Secondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(10.dp))
+                RiskBar(event.riskScore, tint)
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.Top) {
+                    Icon(
+                        Icons.Filled.Warning,
+                        null,
+                        Modifier
+                            .padding(top = 1.dp)
+                            .size(14.dp),
+                        tint = tint
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(event.reason, fontSize = 13.sp, color = tint, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (event.simulated) "${timeLabel(event.timestamp)}, demo" else timeLabel(event.timestamp),
+                    fontSize = 12.sp,
+                    color = Palette.Tertiary
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onMarkSafe) {
+                        Text(
+                            if (event.feedback == ThreatFeedback.MARKED_SAFE) "Undo safe label" else "Mark as safe",
+                            fontSize = 13.sp,
+                            color = Palette.Blue
+                        )
+                    }
+                    TextButton(onClick = onCall1930) {
+                        Text("Call 1930", fontSize = 13.sp, color = Palette.Blue)
+                    }
+                }
+                TextButton(onClick = onReportOnline) {
+                    Text("Open cybercrime.gov.in", fontSize = 13.sp, color = Palette.Blue)
+                }
+                when (event.feedback) {
+                    ThreatFeedback.MARKED_SAFE -> Text(
+                        "Saved on this phone. Future messages from this sender are still scanned.",
                         fontSize = 12.sp,
                         color = Palette.Secondary
                     )
