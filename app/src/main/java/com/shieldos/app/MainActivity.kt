@@ -83,6 +83,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------------------------------------
 // Design tokens: iOS 18 dark mode
@@ -117,8 +129,17 @@ class MainActivity : ComponentActivity() {
         WeeklyTipScheduler.restore(applicationContext)
 
         setContent {
-            ShieldOSTheme {
-                ShieldOSApp(resumeTick.intValue)
+            val context = LocalContext.current
+            var themeMode by remember { mutableStateOf(FeaturePreferences.getThemeMode(context)) }
+            ShieldOSTheme(themeMode = themeMode) {
+                ShieldOSApp(
+                    resumeTick = resumeTick.intValue,
+                    themeMode = themeMode,
+                    onThemeModeChange = { mode ->
+                        themeMode = mode
+                        FeaturePreferences.setThemeMode(context, mode)
+                    }
+                )
             }
         }
     }
@@ -130,9 +151,17 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ShieldOSTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = darkColorScheme(
+private fun ShieldOSTheme(
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    content: @Composable () -> Unit
+) {
+    val isDark = when (themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    val colorScheme = if (isDark) {
+        darkColorScheme(
             primary = Palette.Blue,
             onPrimary = Color.White,
             background = Palette.Black,
@@ -140,7 +169,16 @@ private fun ShieldOSTheme(content: @Composable () -> Unit) {
             surface = Palette.Card,
             onSurface = Color.White,
             error = Palette.Red
-        ),
+        )
+    } else {
+        lightColorScheme(
+            primary = Palette.Blue,
+            onPrimary = Color.White,
+            error = Palette.Red
+        )
+    }
+    MaterialTheme(
+        colorScheme = colorScheme,
         content = content
     )
 }
@@ -192,7 +230,13 @@ private fun roleIntent(context: Context): Intent? {
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-private fun ShieldOSApp(resumeTick: Int) {
+private fun ShieldOSApp(
+    resumeTick: Int,
+    themeMode: ThemeMode,
+    onThemeModeChange: (ThemeMode) -> Unit
+) {
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var localTick by remember { mutableIntStateOf(0) }
     val protection = remember(resumeTick, localTick) { readProtection(context) }
@@ -293,11 +337,61 @@ private fun ShieldOSApp(resumeTick: Int) {
         }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = Palette.Black,
-        contentColor = Color.White
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(
+                modifier = Modifier.fillMaxWidth(0.78f)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 20.dp, vertical = 24.dp)
+                ) {
+                    Text(
+                        text = "ShieldOS",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    HorizontalDivider()
+                    Spacer(Modifier.weight(1f))
+                    HorizontalDivider()
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = "Appearance",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = themeMode == ThemeMode.SYSTEM,
+                            onClick = { onThemeModeChange(ThemeMode.SYSTEM) },
+                            label = { Text("System") }
+                        )
+                        FilterChip(
+                            selected = themeMode == ThemeMode.LIGHT,
+                            onClick = { onThemeModeChange(ThemeMode.LIGHT) },
+                            label = { Text("Light") }
+                        )
+                        FilterChip(
+                            selected = themeMode == ThemeMode.DARK,
+                            onClick = { onThemeModeChange(ThemeMode.DARK) },
+                            label = { Text("Dark") }
+                        )
+                    }
+                }
+            }
+        }
     ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground
+        ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -305,7 +399,7 @@ private fun ShieldOSApp(resumeTick: Int) {
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item(key = "header") { Header() }
+            item(key = "header") { Header(onMenuClick = { scope.launch { drawerState.open() } }) }
 
             item(key = "hero") { HeroCard(protection, scanned, flagged) }
 
@@ -416,6 +510,7 @@ private fun ShieldOSApp(resumeTick: Int) {
                 )
             }
         }
+        }
     }
 }
 
@@ -462,9 +557,16 @@ private fun ActionButton(text: String, color: Color, icon: ImageVector?, onClick
 }
 
 @Composable
-private fun Header() {
+private fun Header(onMenuClick: () -> Unit) {
     Column(modifier = Modifier.padding(top = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onMenuClick) {
+                Icon(
+                    imageVector = Icons.Default.Menu,
+                    contentDescription = "Open navigation menu"
+                )
+            }
+            Spacer(Modifier.width(4.dp))
             Icon(
                 painter = painterResource(R.drawable.ic_shield),
                 contentDescription = null,
